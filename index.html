@@ -522,6 +522,16 @@
         .detect-flags:empty { display: none; }
         .detect-flag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 20px; background: var(--warning-light); color: #b45309; }
         .detect-footer { margin-top: 16px; }
+        .sync-status { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+        .sync-status:empty { display: none; }
+        .sync-status.is-offline { color: var(--warning); }
+        .forward-link-row { display: flex; gap: 8px; }
+        .forward-steps { margin-top: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 14px; }
+        .forward-steps summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+        .forward-steps ol { margin: 10px 0 4px 18px; font-size: 13px; line-height: 1.6; }
+        .forward-steps a { color: var(--accent-dark); }
+        .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: var(--primary); color: var(--bg); padding: 12px 18px; border-radius: var(--radius-sm); font-size: 14px; font-weight: 500; box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: var(--transition); z-index: 2000; max-width: calc(100% - 32px); }
+        .toast.visible { opacity: 1; transform: translate(-50%, 0); }
         .tx-source { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; color: var(--info); margin-left: 6px; }
 
         /* Animations */
@@ -630,6 +640,7 @@
                     <div class="greeting">
                         <h1 id="greetingText">Good Morning! 👋</h1>
                         <p id="dateText"></p>
+                        <p id="syncStatus" class="sync-status" role="status"></p>
                     </div>
                     <div class="header-actions">
                         <button class="menu-toggle" onclick="toggleSidebar()">☰</button>
@@ -799,6 +810,37 @@
                             <label class="form-label">Monthly Savings Target</label>
                             <input type="number" class="form-input" id="settingsSavingsTarget" placeholder="e.g., 2000" onchange="saveSetting('savingsTarget', this.value)">
                         </div>
+                        <div id="smsForwardingSection" style="display:none">
+                            <hr style="border:none;border-top:1px solid var(--border);margin:20px 0">
+                            <h4 style="margin-bottom:8px;font-size:14px">Automatic SMS Import</h4>
+                            <p class="detect-help">Set your phone to forward M-Pesa and bank SMS to your private link once. New transactions then appear here automatically.</p>
+                            <label class="form-label" for="forwardUrl">Your forwarding link</label>
+                            <div class="forward-link-row">
+                                <input type="text" class="form-input" id="forwardUrl" readonly value="Loading...">
+                                <button class="btn btn-outline btn-sm" onclick="copyForwardUrl()">Copy</button>
+                            </div>
+                            <p class="detect-help" style="margin-top:8px">Keep this link private: anyone who has it can add transactions to your account. Generate a new one if it leaks.</p>
+                            <details class="forward-steps">
+                                <summary>iPhone setup (Shortcuts app)</summary>
+                                <ol>
+                                    <li>Open Shortcuts, go to Automation and create a new automation with the Message trigger.</li>
+                                    <li>Set Sender to MPESA (or your bank's sender name) and choose Run Immediately.</li>
+                                    <li>Add the action Get Contents of URL and paste your forwarding link.</li>
+                                    <li>Set Method to POST and Request Body to JSON. Add a text field named <strong>text</strong> and set its value to the message content (Shortcut Input, then Content).</li>
+                                    <li>Repeat for each bank that sends you alerts.</li>
+                                </ol>
+                            </details>
+                            <details class="forward-steps">
+                                <summary>Android setup (SMS to URL Forwarder)</summary>
+                                <ol>
+                                    <li>Install the free, open-source <a href="https://f-droid.org/packages/tech.bogomolov.incomingsmsgateway/" target="_blank" rel="noopener">SMS to URL Forwarder</a> from F-Droid. It is not on the Play Store, so Play Protect may show a warning.</li>
+                                    <li>Add a rule with Sender set to MPESA and the webhook URL set to your forwarding link. Keep the default JSON template.</li>
+                                    <li>Allow the SMS permission when asked.</li>
+                                    <li>Add a rule for each bank that sends you alerts. Avoid the * (all senders) rule so personal messages are not forwarded.</li>
+                                </ol>
+                            </details>
+                            <button class="btn btn-outline btn-sm" style="margin-top:14px" onclick="regenerateForwardUrl()">Generate New Link</button>
+                        </div>
                         <hr style="border:none;border-top:1px solid var(--border);margin:20px 0">
                         <h4 style="margin-bottom:12px;font-size:14px">⚠️ Danger Zone</h4>
                         <button class="btn btn-danger btn-sm" onclick="resetAllData()">🗑 Reset All Data</button>
@@ -951,9 +993,46 @@
         </div>
     </div>
 
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
+    <script src="supabase/functions/_shared/transaction-parser.js"></script>
     <script>
+        const { parseTransactionText, detectCategory, isDuplicateTransaction, toDateString } = FreedomFiParser;
+
+        // ==================== CLOUD CONFIG ====================
+        // Fill these in from your Supabase project (Project Settings > API) to enable accounts,
+        // sync across devices and automatic SMS import. Leave them empty to keep data on this device only.
+        const SUPABASE_URL = '';
+        const SUPABASE_ANON_KEY = '';
+
+        const cloudConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+        const cloud = cloudConfigured && window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+        let cloudUser = null;
+
         // ==================== AUTH ====================
         let authMode = 'login';
+
+        function configureAuthForm() {
+            if (!cloudConfigured) return;
+            const username = document.getElementById('auth-username');
+            username.type = 'email';
+            username.placeholder = 'you@example.com';
+            username.autocomplete = 'email';
+            username.closest('.form-group').querySelector('.login-label').textContent = 'Email';
+            document.getElementById('auth-footer').textContent = authFooterText();
+        }
+
+        function authFooterText() {
+            if (cloudConfigured) {
+                return authMode === 'signup'
+                    ? 'Your account syncs across your devices and can import M-Pesa and bank SMS automatically.'
+                    : 'Sign in to sync your finances across your devices.';
+            }
+            return authMode === 'signup'
+                ? 'A fresh account — you start with a completely clean slate.'
+                : 'Your data is stored locally on this device. Only you can see it.';
+        }
 
         function switchAuthTab(mode) {
             authMode = mode;
@@ -961,9 +1040,7 @@
             document.getElementById('tab-signup').classList.toggle('active', mode === 'signup');
             document.getElementById('auth-confirm-group').style.display = mode === 'signup' ? '' : 'none';
             document.getElementById('auth-action-btn').textContent = mode === 'login' ? 'Sign In' : 'Create Account';
-            document.getElementById('auth-footer').textContent = mode === 'signup'
-                ? 'A fresh account — you start with a completely clean slate.'
-                : 'Your data is stored locally on this device. Only you can see it.';
+            document.getElementById('auth-footer').textContent = authFooterText();
             hideAuthMessages();
         }
 
@@ -985,6 +1062,7 @@
         }
 
         function handleAuth() {
+            if (cloudConfigured) { handleCloudAuth(); return; }
             const username = document.getElementById('auth-username').value.trim().toLowerCase();
             const password = document.getElementById('auth-password').value;
 
@@ -1009,15 +1087,80 @@
             }
         }
 
+        async function handleCloudAuth() {
+            const email = document.getElementById('auth-username').value.trim().toLowerCase();
+            const password = document.getElementById('auth-password').value;
+            const button = document.getElementById('auth-action-btn');
+
+            if (!cloud) { showAuthError('Could not reach the FreedomFi server. Check your connection and reload.'); return; }
+            if (!email || !password) { showAuthError('Please fill in all fields.'); return; }
+            if (!/^\S+@\S+\.\S+$/.test(email)) { showAuthError('Enter a valid email address.'); return; }
+            if (authMode === 'signup') {
+                if (password.length < 6) { showAuthError('Password must be at least 6 characters.'); return; }
+                if (password !== document.getElementById('auth-confirm').value) { showAuthError('Passwords do not match.'); return; }
+            }
+
+            button.disabled = true;
+            try {
+                if (authMode === 'signup') {
+                    const { data, error } = await cloud.auth.signUp({
+                        email,
+                        password,
+                        options: { emailRedirectTo: location.origin + location.pathname }
+                    });
+                    if (error) { showAuthError(error.message); return; }
+                    if (!data.session) {
+                        showAuthSuccess('Account created. Check your email to confirm it, then sign in.');
+                        switchAuthTab('login');
+                        document.getElementById('auth-success').style.display = 'block';
+                        return;
+                    }
+                    showAuthSuccess('Account created! Loading your dashboard...');
+                    await launchCloudApp(data.session.user);
+                } else {
+                    const { data, error } = await cloud.auth.signInWithPassword({ email, password });
+                    if (error) {
+                        showAuthError(/confirm/i.test(error.message) ? 'Please confirm your email address first.' : 'Incorrect email or password.');
+                        return;
+                    }
+                    showAuthSuccess('Welcome back! Loading...');
+                    await launchCloudApp(data.user);
+                }
+            } finally {
+                button.disabled = false;
+            }
+        }
+
         function launchApp(username) {
             document.getElementById('login-screen').style.display = 'none';
             document.getElementById('app-container').style.display = 'block';
             init();
         }
 
-        function logout() {
+        async function launchCloudApp(user) {
+            cloudUser = user;
+            document.getElementById('login-screen').style.display = 'none';
+            document.getElementById('app-container').style.display = 'block';
+            setSyncStatus('Syncing...');
+            try {
+                await pullFromCloud();
+            } catch (error) {
+                console.error('Initial sync failed', error);
+                setSyncStatus('Offline. Showing data saved on this device.', true);
+            }
+            init();
+            subscribeToTransactions();
+            loadForwardingLink();
+        }
+
+        async function logout() {
             if (!confirm('Log out of FreedomFi?')) return;
-            localStorage.removeItem('ff_active_user');
+            if (cloudUser) {
+                await flushQueue();
+                await cloud.auth.signOut();
+            } else {
+                localStorage.removeItem('ff_active_user');
+            }
             location.reload();
         }
 
@@ -1031,6 +1174,7 @@
         // ==================== DATA LAYER ====================
         // All data is namespaced per user: ff_{username}_{key}
         function getPrefix() {
+            if (cloudUser) return 'ff_cloud_' + cloudUser.id + '_';
             return 'ff_' + (localStorage.getItem('ff_active_user') || 'default') + '_';
         }
 
@@ -1069,7 +1213,12 @@
             try { return JSON.parse(localStorage.getItem(getPrefix() + key)) || def; }
             catch { return def; }
         }
-        function setData(key, val) { localStorage.setItem(getPrefix() + key, JSON.stringify(val)); }
+        function setData(key, val) {
+            if (cloudUser && key === 'transactions') queueTransactionChanges(getData('transactions'), val);
+            writeLocal(key, val);
+            if (cloudUser && SYNCED_STATE_KEYS.includes(key)) scheduleStateSave();
+        }
+        function writeLocal(key, val) { localStorage.setItem(getPrefix() + key, JSON.stringify(val)); }
         function getSettings() { return { ...DEFAULT_SETTINGS, ...getData('settings', {}) }; }
 
         // ==================== STATE ====================
@@ -1090,16 +1239,24 @@
                 document.querySelector('.theme-toggle').textContent = '☀️';
             }
             setDateText();
-            const activeUser = localStorage.getItem('ff_active_user') || 'Friend';
+            const activeUser = cloudUser ? cloudUser.email.split('@')[0] : (localStorage.getItem('ff_active_user') || 'Friend');
             setGreeting(s.name !== 'Friend' ? s.name : activeUser);
             populateCategorySelects();
             document.getElementById('txName').addEventListener('input', () => { if (!txCategoryTouched) applySuggestedCategory(); });
             document.getElementById('txCategory').addEventListener('change', () => { txCategoryTouched = true; });
             processRecurring();
             renderAll();
-            document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'visible' && processRecurring()) renderAll();
+            document.addEventListener('visibilitychange', async () => {
+                if (document.visibilityState !== 'visible') return;
+                if (cloudUser) {
+                    try { await pullFromCloud(); } catch (error) { console.error('Sync failed', error); }
+                    processRecurring();
+                    renderAll();
+                } else if (processRecurring()) {
+                    renderAll();
+                }
             });
+            window.addEventListener('online', () => { if (cloudUser) flushQueue(); });
 
             document.querySelectorAll('.nav-item[data-page]').forEach(item => {
                 item.addEventListener('click', () => navigateTo(item.dataset.page));
@@ -1245,6 +1402,8 @@
             sel.innerHTML = '<option value="all">All Categories</option>' + allCats.map(c => `<option value="${c}" ${c === current ? 'selected' : ''}>${c}</option>`).join('');
         }
 
+        const TX_SOURCE_LABELS = { detected: 'Detected', recurring: 'Recurring', sms: 'SMS' };
+
         function txHTML(t, s, showDelete = false) {
             const cat = [...CATEGORIES.expense, ...CATEGORIES.income].find(c => c.name === t.category) || { icon: '📦', color: '#64748b' };
             return `
@@ -1252,7 +1411,7 @@
                     <div class="tx-icon" style="background:${cat.color}15">${cat.icon}</div>
                     <div class="tx-details">
                         <div class="tx-name">${escapeHTML(t.name)}</div>
-                        <div class="tx-category">${escapeHTML(t.category)}${t.source ? `<span class="tx-source">${t.source === 'recurring' ? 'Recurring' : 'Detected'}</span>` : ''}</div>
+                        <div class="tx-category">${escapeHTML(t.category)}${t.source ? `<span class="tx-source">${TX_SOURCE_LABELS[t.source] || 'Detected'}</span>` : ''}</div>
                     </div>
                     <div>
                         <div class="tx-amount ${t.type}">${t.type === 'expense' ? '-' : '+'}${s.currency}${formatNum(t.amount)}</div>
@@ -1745,7 +1904,10 @@
                 }
                 let guard = 0;
                 while (r.nextDate <= today && guard < 120) {
-                    txs.push({ id: uid(), name: r.name, amount: r.amount, type: 'expense', category: r.category, date: r.nextDate, source: 'recurring', recurringId: r.id });
+                    const id = `rec_${r.id}_${r.nextDate}`;
+                    if (!txs.some(t => t.id === id)) {
+                        txs.push({ id, name: r.name, amount: r.amount, type: 'expense', category: r.category, date: r.nextDate, source: 'recurring', recurringId: r.id });
+                    }
                     r.nextDate = advanceRecurringDate(r.nextDate, r.frequency, r.anchorDay);
                     changed = true;
                     posted = true;
@@ -1787,11 +1949,21 @@
             renderAll();
         }
 
-        function resetAllData() {
+        async function resetAllData() {
             if (!confirm('This will delete ALL your data. Are you sure?')) return;
             if (!confirm('Really? This cannot be undone!')) return;
+            if (cloudUser) {
+                const [txResult, stateResult] = await Promise.all([
+                    cloud.from('transactions').delete().eq('user_id', cloudUser.id),
+                    cloud.from('user_state').delete().eq('user_id', cloudUser.id)
+                ]);
+                if (txResult.error || stateResult.error) {
+                    showToast('Could not delete your data from the server. Check your connection and try again.');
+                    return;
+                }
+            }
             const prefix = getPrefix();
-            ['transactions','budgets','goals','recurring','settings'].forEach(k => localStorage.removeItem(prefix + k));
+            ['transactions','budgets','goals','recurring','settings', SYNC_QUEUE_KEY, STATE_DIRTY_KEY].forEach(k => localStorage.removeItem(prefix + k));
             location.reload();
         }
 
@@ -1812,6 +1984,225 @@
             a.href = URL.createObjectURL(blob);
             a.download = filename;
             a.click();
+        }
+
+        // ==================== CLOUD SYNC ====================
+        // localStorage stays the working copy so the UI is instant and works offline.
+        // Transaction edits are queued and pushed; budgets, goals, recurring items and settings sync as one document.
+        const SYNCED_STATE_KEYS = ['budgets', 'goals', 'recurring', 'settings'];
+        const SYNC_QUEUE_KEY = 'sync_queue';
+        const STATE_DIRTY_KEY = 'state_dirty';
+        const PAGE_SIZE = 1000;
+        let flushPromise = null;
+        let flushTimer = null;
+        let stateSaveTimer = null;
+        let opSequence = 0;
+
+        function txToRow(t) {
+            return {
+                user_id: cloudUser.id,
+                id: t.id,
+                name: t.name,
+                amount: t.amount,
+                type: t.type,
+                category: t.category,
+                date: t.date,
+                source: t.source || null,
+                ref: t.ref || null,
+                recurring_id: t.recurringId || null
+            };
+        }
+
+        function rowToTx(row) {
+            const tx = { id: row.id, name: row.name, amount: Number(row.amount), type: row.type, category: row.category, date: row.date };
+            if (row.source) tx.source = row.source;
+            if (row.ref) tx.ref = row.ref;
+            if (row.recurring_id) tx.recurringId = row.recurring_id;
+            return tx;
+        }
+
+        function getQueue() { return getData(SYNC_QUEUE_KEY); }
+
+        function queueTransactionChanges(previous, next) {
+            const before = new Map(previous.map(t => [t.id, JSON.stringify(t)]));
+            const after = new Set(next.map(t => t.id));
+            const ops = [];
+            next.forEach(t => { if (before.get(t.id) !== JSON.stringify(t)) ops.push({ op: 'upsert', id: t.id, tx: t }); });
+            previous.forEach(t => { if (!after.has(t.id)) ops.push({ op: 'delete', id: t.id }); });
+            if (!ops.length) return;
+            const changedIds = new Set(ops.map(o => o.id));
+            const queue = getQueue().filter(o => !changedIds.has(o.id));
+            ops.forEach(o => queue.push({ ...o, seq: `${Date.now()}-${opSequence++}` }));
+            writeLocal(SYNC_QUEUE_KEY, queue);
+            clearTimeout(flushTimer);
+            flushTimer = setTimeout(flushQueue, 300);
+        }
+
+        function flushQueue() {
+            if (!cloudUser) return Promise.resolve();
+            if (!flushPromise) flushPromise = runFlush().finally(() => { flushPromise = null; });
+            return flushPromise;
+        }
+
+        async function runFlush() {
+            const pending = getQueue();
+            const stateDirty = getData(STATE_DIRTY_KEY, false);
+            if (!pending.length && !stateDirty) return;
+            setSyncStatus('Syncing...');
+            try {
+                const upserts = pending.filter(o => o.op === 'upsert');
+                const deletes = pending.filter(o => o.op === 'delete');
+                if (upserts.length) await pushUpserts(upserts.map(o => txToRow(o.tx)));
+                if (deletes.length) {
+                    const { error } = await cloud.from('transactions').delete().eq('user_id', cloudUser.id).in('id', deletes.map(o => o.id));
+                    if (error) throw error;
+                }
+                const done = new Set(pending.map(o => o.seq));
+                writeLocal(SYNC_QUEUE_KEY, getQueue().filter(o => !done.has(o.seq)));
+                if (stateDirty) await saveStateNow();
+                setSyncStatus('All changes synced');
+            } catch (error) {
+                console.error('Sync failed', error);
+                setSyncStatus('Offline. Changes are saved on this device and will sync later.', true);
+            }
+        }
+
+        async function pushUpserts(rows) {
+            const { error } = await cloud.from('transactions').upsert(rows, { onConflict: 'user_id,id' });
+            if (!error) return;
+            if (error.code !== '23505') throw error;
+            // A row clashes with a reference already stored (usually the same SMS imported twice); skip just that row.
+            for (const row of rows) {
+                const single = await cloud.from('transactions').upsert(row, { onConflict: 'user_id,id' });
+                if (single.error && single.error.code !== '23505') throw single.error;
+            }
+        }
+
+        async function pullFromCloud() {
+            await flushQueue();
+            const rows = [];
+            for (let from = 0; ; from += PAGE_SIZE) {
+                const { data, error } = await cloud.from('transactions')
+                    .select('id, name, amount, type, category, date, source, ref, recurring_id')
+                    .eq('user_id', cloudUser.id)
+                    .order('date', { ascending: false })
+                    .order('id')
+                    .range(from, from + PAGE_SIZE - 1);
+                if (error) throw error;
+                rows.push(...data);
+                if (data.length < PAGE_SIZE) break;
+            }
+
+            // Changes that have not reached the server yet win over the server copy.
+            const pending = new Map(getQueue().map(o => [o.id, o]));
+            const merged = rows.filter(r => !pending.has(r.id)).map(rowToTx);
+            pending.forEach(o => { if (o.op === 'upsert') merged.push(o.tx); });
+            writeLocal('transactions', merged);
+
+            const { data: state, error: stateError } = await cloud.from('user_state').select('data').eq('user_id', cloudUser.id).maybeSingle();
+            if (stateError) throw stateError;
+            if (state && !getData(STATE_DIRTY_KEY, false)) {
+                SYNCED_STATE_KEYS.forEach(k => { if (state.data[k] !== undefined) writeLocal(k, state.data[k]); });
+            } else {
+                await saveStateNow();
+            }
+            setSyncStatus(getQueue().length ? 'Offline. Changes are saved on this device and will sync later.' : 'All changes synced', getQueue().length > 0);
+        }
+
+        function scheduleStateSave() {
+            writeLocal(STATE_DIRTY_KEY, true);
+            clearTimeout(stateSaveTimer);
+            stateSaveTimer = setTimeout(() => flushQueue(), 800);
+        }
+
+        async function saveStateNow() {
+            const data = {};
+            SYNCED_STATE_KEYS.forEach(k => { data[k] = k === 'settings' ? getData('settings', {}) : getData(k); });
+            const { error } = await cloud.from('user_state').upsert({ user_id: cloudUser.id, data }, { onConflict: 'user_id' });
+            if (error) throw error;
+            writeLocal(STATE_DIRTY_KEY, false);
+        }
+
+        function subscribeToTransactions() {
+            const filter = `user_id=eq.${cloudUser.id}`;
+            cloud.channel(`transactions-${cloudUser.id}`)
+                .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'transactions', filter }, payload => applyRemoteRow(payload.new))
+                .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'transactions', filter }, payload => applyRemoteRow(payload.new))
+                .subscribe();
+        }
+
+        function applyRemoteRow(row) {
+            if (!row || row.user_id !== cloudUser.id) return;
+            if (getQueue().some(o => o.id === row.id)) return;
+            const tx = rowToTx(row);
+            const txs = getData('transactions');
+            const index = txs.findIndex(t => t.id === tx.id);
+            if (index >= 0) txs[index] = tx;
+            else txs.push(tx);
+            writeLocal('transactions', txs);
+            renderAll();
+            if (index < 0 && tx.source === 'sms') {
+                const s = getSettings();
+                showToast(`New ${tx.type}: ${tx.name}, ${s.currency}${formatNum(tx.amount)}`);
+            }
+        }
+
+        let forwardToken = null;
+
+        function forwardUrl(token) {
+            return `${SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/ingest-sms?token=${token}`;
+        }
+
+        async function loadForwardingLink() {
+            document.getElementById('smsForwardingSection').style.display = '';
+            const field = document.getElementById('forwardUrl');
+            const { data, error } = await cloud.from('profiles').select('forward_token, timezone').eq('id', cloudUser.id).maybeSingle();
+            if (error || !data) {
+                field.value = 'Could not load your link. Reload to try again.';
+                return;
+            }
+            forwardToken = data.forward_token;
+            field.value = forwardUrl(forwardToken);
+            const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            if (timezone && timezone !== data.timezone) {
+                await cloud.from('profiles').update({ timezone }).eq('id', cloudUser.id);
+            }
+        }
+
+        async function copyForwardUrl() {
+            const field = document.getElementById('forwardUrl');
+            if (!forwardToken) return;
+            try {
+                await navigator.clipboard.writeText(field.value);
+                showToast('Forwarding link copied');
+            } catch {
+                field.select();
+                showToast('Select the link and copy it manually');
+            }
+        }
+
+        async function regenerateForwardUrl() {
+            if (!confirm('Generate a new link? Your phone will stop forwarding until you paste the new link into its setup.')) return;
+            const { data, error } = await cloud.rpc('regenerate_forward_token');
+            if (error) { showToast('Could not generate a new link. Try again.'); return; }
+            forwardToken = data;
+            document.getElementById('forwardUrl').value = forwardUrl(forwardToken);
+            showToast('New forwarding link created');
+        }
+
+        function setSyncStatus(message, offline = false) {
+            const el = document.getElementById('syncStatus');
+            el.textContent = message;
+            el.classList.toggle('is-offline', offline);
+        }
+
+        let toastTimer = null;
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.add('visible');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => toast.classList.remove('visible'), 4000);
         }
 
         // ==================== NAVIGATION ====================
@@ -1837,203 +2228,8 @@
             setData('settings', s);
         }
 
-        // ==================== DETECTION ====================
-        // Parses pasted M-Pesa and bank alert messages into transactions.
-        const CATEGORY_KEYWORDS = {
-            expense: {
-                'Housing': ['rent', 'landlord', 'mortgage', 'caretaker', 'service charge'],
-                'Food & Dining': ['naivas', 'carrefour', 'quickmart', 'chandarana', 'magunas', 'cleanshelf', 'shoprite', 'supermarket', 'grocer', 'groceries', 'restaurant', 'cafe', 'coffee', 'java house', 'artcaffe', 'kfc', 'pizza', 'chicken inn', 'burger', 'glovo', 'uber eats', 'bolt food', 'butchery', 'bakery', 'food'],
-                'Transport': ['uber', 'bolt', 'little cab', 'fuel', 'petrol', 'diesel', 'shell', 'totalenergies', 'rubis', 'matatu', 'fare', 'parking', 'sgr', 'kenya airways', 'jambojet', 'airline'],
-                'Utilities': ['kplc', 'kenya power', 'prepaid', 'postpaid', 'token', 'tokens', 'water', 'zuku', 'faiba', 'safaricom home', 'internet', 'wifi', 'airtime', 'bundles'],
-                'Entertainment': ['netflix', 'showmax', 'dstv', 'gotv', 'startimes', 'spotify', 'youtube', 'apple music', 'cinema', 'imax', 'sportpesa', 'betika', 'odibets'],
-                'Health': ['pharmacy', 'chemist', 'hospital', 'clinic', 'medical', 'nhif', 'sha', 'goodlife', 'aga khan', 'dental'],
-                'Education': ['school', 'university', 'college', 'tuition', 'helb', 'textbook', 'bookshop', 'udemy', 'coursera'],
-                'Insurance': ['insurance', 'assurance', 'jubilee', 'britam', 'cic', 'madison', 'old mutual', 'aar'],
-                'Shopping': ['jumia', 'kilimall', 'amazon', 'shop', 'store', 'mall', 'boutique', 'fashion', 'electronics', 'hardware'],
-                'Personal': ['salon', 'barber', 'kinyozi', 'spa', 'gym', 'fitness', 'beauty', 'cosmetics']
-            },
-            income: {
-                'Salary': ['salary', 'payroll', 'wages', 'net pay'],
-                'Freelance': ['freelance', 'upwork', 'fiverr', 'invoice', 'consulting'],
-                'Investments': ['dividend', 'interest', 'investment', 'money market', 'mmf', 'unit trust', 'treasury'],
-                'Side Hustle': ['business', 'sales']
-            }
-        };
-
-        const KEYWORD_PATTERNS = {};
-        Object.entries(CATEGORY_KEYWORDS).forEach(([type, groups]) => {
-            KEYWORD_PATTERNS[type] = Object.entries(groups).map(([category, words]) => ({
-                category,
-                pattern: new RegExp('(?:^|[^a-z0-9])(?:' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')(?=$|[^a-z0-9])')
-            }));
-        });
-
-        function detectCategory(text, type) {
-            const lower = (text || '').toLowerCase();
-            if (type === 'expense' && /\bwithdraw/.test(lower)) return 'Other';
-            const match = (KEYWORD_PATTERNS[type] || []).find(entry => entry.pattern.test(lower));
-            if (match) return match.category;
-            return type === 'income' ? 'Other Income' : 'Other';
-        }
-
-        const AMOUNT_PATTERN = /(?:\bKSh|\bKES|\bUSD|US\$|\bEUR|\bGBP|\bZAR|\bINR|\bR(?=\s?\d)|\$|€|£|₹|¥)\s?([0-9][0-9,]*(?:\.[0-9]{1,2})?)|\b([0-9][0-9,]*\.[0-9]{2})\s?(?:KES|KSh|USD|EUR|GBP|ZAR|INR)\b/gi;
-        const NON_TRANSACTION_AMOUNT_CONTEXT = /balance|\bbal\b|(?:transaction|service|withdrawal) (?:cost|fee|charge)|limit|transact within|fuliza/;
-        const STRONG_INCOME_PATTERN = /\b(?:received|credited|deposited|refund(?:ed)?|reversal)\b/g;
-        const STRONG_EXPENSE_PATTERN = /\b(?:sent to|paid to|debited|spent|withdraw(?:n)?|bought|purchase[d]?|charged|transferred to)\b/g;
-        const FAILED_PATTERN = /\b(?:failed|insufficient funds|declined|unsuccessful)\b/i;
-        const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-
-        function extractAmount(text) {
-            AMOUNT_PATTERN.lastIndex = 0;
-            let match;
-            while ((match = AMOUNT_PATTERN.exec(text)) !== null) {
-                const context = text.slice(Math.max(0, match.index - 40), match.index).toLowerCase();
-                if (NON_TRANSACTION_AMOUNT_CONTEXT.test(context)) continue;
-                const value = parseFloat((match[1] || match[2]).replace(/,/g, ''));
-                if (value > 0) return value;
-            }
-            return null;
-        }
-
-        function firstMatchIndex(pattern, text) {
-            pattern.lastIndex = 0;
-            const match = pattern.exec(text);
-            return match ? match.index : -1;
-        }
-
-        function detectType(text) {
-            const lower = text.toLowerCase();
-            const incomeAt = firstMatchIndex(STRONG_INCOME_PATTERN, lower);
-            const expenseAt = firstMatchIndex(STRONG_EXPENSE_PATTERN, lower);
-            if (incomeAt >= 0 && (expenseAt < 0 || incomeAt < expenseAt)) return 'income';
-            if (expenseAt >= 0) return 'expense';
-            if (/\bsalary\b/.test(lower)) return 'income';
-            if (/\b(?:paid|payment)\b/.test(lower)) return 'expense';
-            return null;
-        }
-
-        function toDateString(year, month, day) {
-            const d = new Date(year, month - 1, day);
-            if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
-            return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-        }
-
-        function normalizeYear(year) { return year < 100 ? 2000 + year : year; }
-
-        function extractDate(text) {
-            let m = text.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
-            if (m) return toDateString(+m[1], +m[2], +m[3]);
-            m = text.match(/\b(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})\b/);
-            if (m) {
-                let day = +m[1], month = +m[2];
-                if (month > 12 && day <= 12) [day, month] = [month, day];
-                return toDateString(normalizeYear(+m[3]), month, day);
-            }
-            m = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?[\s-]+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s,-]+(\d{2,4})\b/i);
-            if (m) return toDateString(normalizeYear(+m[3]), MONTHS.indexOf(m[2].toLowerCase()) + 1, +m[1]);
-            m = text.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/i);
-            if (m) return toDateString(+m[3], MONTHS.indexOf(m[1].toLowerCase()) + 1, +m[2]);
-            return null;
-        }
-
-        function extractReference(text) {
-            let m = text.match(/^\s*((?=[A-Z]*\d)[A-Z0-9]{10})\s+[Cc]onfirmed/);
-            if (m) return m[1];
-            m = text.match(/\b(?:ref(?:erence)?(?:\s*no)?|txn(?:\s*id)?|transaction\s*id)[\s:.#]*([A-Z0-9]{6,})\b/i);
-            return m ? m[1].toUpperCase() : null;
-        }
-
-        function cleanName(raw) {
-            let name = raw.replace(/\s+/g, ' ').replace(/[\s.,;:-]+$/, '').trim();
-            if (name.length > 60) name = name.slice(0, 60).trim();
-            const letters = name.replace(/[^A-Za-z]/g, '');
-            if (letters && letters === letters.toUpperCase()) {
-                name = name.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
-            }
-            return name;
-        }
-
-        const NAME_STOPWORDS = /^(?:your|you|a\/c|account|acc|the|card|mobile|m-pesa|mpesa)\b/i;
-        const PHONE_OR_TAIL = '(?=\\s+\\+?\\d[\\d*]{7,12}|\\s+for account|\\.?\\s+on\\s+\\d|\\.\\s|\\.$|,|$)';
-
-        function extractCounterparty(text, type) {
-            const lower = text.toLowerCase();
-            if (/\bwithdraw/.test(lower)) return 'Cash withdrawal';
-            if (/\bairtime\b/.test(lower) && type === 'expense') return 'Airtime purchase';
-            const directPatterns = [
-                new RegExp('sent to\\s+(.+?)' + PHONE_OR_TAIL, 'i'),
-                new RegExp('paid to\\s+(.+?)' + PHONE_OR_TAIL, 'i'),
-                new RegExp('received\\b.*?\\bfrom\\s+(.+?)' + PHONE_OR_TAIL, 'i')
-            ];
-            for (const pattern of directPatterns) {
-                const m = text.match(pattern);
-                if (m && m[1].trim()) return cleanName(m[1]);
-            }
-            const generic = /\b(?:to|from|at)\s+([A-Za-z][A-Za-z0-9&'.\- ]{1,40}?)(?=\s+on\s|\s+ref|\s+for\s|\s+\d|[.,;]|$)/gi;
-            let m;
-            while ((m = generic.exec(text)) !== null) {
-                if (!NAME_STOPWORDS.test(m[1].trim())) return cleanName(m[1]);
-            }
-            return type === 'income' ? 'Incoming payment' : 'Payment';
-        }
-
-        function parseMessage(message) {
-            const text = message.replace(/\b(AM|PM)(?=[A-Z])/g, '$1 ').replace(/\s+/g, ' ').trim();
-            if (!text || FAILED_PATTERN.test(text)) return null;
-            const amount = extractAmount(text);
-            const type = detectType(text);
-            if (amount === null || type === null) return null;
-            const name = extractCounterparty(text, type);
-            const date = extractDate(text);
-            return {
-                name,
-                amount,
-                type,
-                category: detectCategory(name + ' ' + text, type),
-                date: date || todayString(),
-                dateFound: Boolean(date),
-                ref: extractReference(text)
-            };
-        }
-
-        function splitMessages(text) {
-            const messages = [];
-            text.replace(/\r\n?/g, '\n').split(/\n\s*\n/).forEach(block => {
-                block.split(/(?=\b(?=[A-Z]*\d)[A-Z0-9]{10}\s+[Cc]onfirmed)/).forEach(part => {
-                    const lines = part.split('\n').map(l => l.trim()).filter(Boolean);
-                    if (!lines.length) return;
-                    const transactionLines = lines.filter(l => extractAmount(l) !== null && detectType(l) !== null);
-                    if (lines.length > 1 && transactionLines.length > 1) messages.push(...lines);
-                    else messages.push(lines.join(' '));
-                });
-            });
-            return messages;
-        }
-
-        function parseTransactionText(text) {
-            const items = [];
-            let skipped = 0;
-            splitMessages(text).forEach(message => {
-                const parsed = parseMessage(message);
-                if (parsed) items.push(parsed);
-                else skipped++;
-            });
-            return { items, skipped };
-        }
-
-        function isDuplicateTransaction(item, existing) {
-            return existing.some(t =>
-                (item.ref && t.ref === item.ref) ||
-                (t.date === item.date && t.type === item.type && Math.abs(t.amount - item.amount) < 0.005 &&
-                    t.name.toLowerCase() === item.name.toLowerCase())
-            );
-        }
-
         // ==================== HELPERS ====================
-        function todayString() {
-            const d = new Date();
-            return toDateString(d.getFullYear(), d.getMonth() + 1, d.getDate());
-        }
+        function todayString() { return FreedomFiParser.localToday(); }
         function escapeHTML(value) {
             return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
@@ -2076,13 +2272,19 @@
         function uid() { return Date.now().toString(36) + Math.random().toString(36).substr(2, 5); }
 
         // ==================== BOOT ====================
-        // Check if already logged in from a previous session
-        const existingUser = localStorage.getItem('ff_active_user');
-        if (existingUser) {
-            document.getElementById('login-screen').style.display = 'none';
-            document.getElementById('app-container').style.display = 'block';
-            init();
+        async function boot() {
+            configureAuthForm();
+            if (cloudConfigured) {
+                if (!cloud) { showAuthError('Could not reach the FreedomFi server. Check your connection and reload.'); return; }
+                const { data } = await cloud.auth.getSession();
+                if (data.session) await launchCloudApp(data.session.user);
+                return;
+            }
+            // Check if already logged in from a previous session
+            const existingUser = localStorage.getItem('ff_active_user');
+            if (existingUser) launchApp(existingUser);
         }
+        boot();
     </script>
 </body>
 </html>
