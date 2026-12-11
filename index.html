@@ -506,6 +506,34 @@
 
         .export-section { display: flex; gap: 10px; flex-wrap: wrap; }
 
+        /* Detection */
+        .modal.modal-wide { max-width: 780px; }
+        .detect-help { font-size: 13px; color: var(--text-secondary); margin-bottom: 12px; }
+        .detect-textarea { min-height: 140px; resize: vertical; line-height: 1.5; }
+        .detect-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+        .detect-summary { font-size: 13px; color: var(--text-secondary); margin-bottom: 8px; }
+        .detect-summary:empty { display: none; }
+        .detect-row { display: grid; grid-template-columns: 2.2fr 1fr 1.3fr 1fr 1.4fr; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+        .detect-row.is-duplicate { opacity: 0.65; }
+        .detect-row .form-input, .detect-row .form-select { padding: 7px 10px; font-size: 13px; }
+        .detect-main { display: flex; align-items: center; gap: 8px; }
+        .detect-checkbox { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
+        .detect-flags { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+        .detect-flags:empty { display: none; }
+        .detect-flag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 20px; background: var(--warning-light); color: #b45309; }
+        .detect-footer { margin-top: 16px; }
+        .sync-status { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+        .sync-status:empty { display: none; }
+        .sync-status.is-offline { color: var(--warning); }
+        .forward-link-row { display: flex; gap: 8px; }
+        .forward-steps { margin-top: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 14px; }
+        .forward-steps summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+        .forward-steps ol { margin: 10px 0 4px 18px; font-size: 13px; line-height: 1.6; }
+        .forward-steps a { color: var(--accent-dark); }
+        .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: var(--primary); color: var(--bg); padding: 12px 18px; border-radius: var(--radius-sm); font-size: 14px; font-weight: 500; box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: var(--transition); z-index: 2000; max-width: calc(100% - 32px); }
+        .toast.visible { opacity: 1; transform: translate(-50%, 0); }
+        .tx-source { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; color: var(--info); margin-left: 6px; }
+
         /* Animations */
         .fade-in { animation: fadeIn 0.5s ease; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
@@ -519,6 +547,13 @@
             .content-grid { grid-template-columns: 1fr; }
             .stats-grid { grid-template-columns: repeat(2, 1fr); }
             .freedom-stats { gap: 20px; }
+        }
+
+        @media (max-width: 700px) {
+            .top-header { flex-direction: column; align-items: flex-start; gap: 12px; }
+            .header-actions { flex-wrap: wrap; }
+            .detect-row { grid-template-columns: 1fr 1fr; }
+            .detect-main { grid-column: 1 / -1; }
         }
 
         @media (max-width: 500px) {
@@ -605,10 +640,12 @@
                     <div class="greeting">
                         <h1 id="greetingText">Good Morning! 👋</h1>
                         <p id="dateText"></p>
+                        <p id="syncStatus" class="sync-status" role="status"></p>
                     </div>
                     <div class="header-actions">
                         <button class="menu-toggle" onclick="toggleSidebar()">☰</button>
                         <button class="theme-toggle" onclick="toggleTheme()" title="Toggle theme">🌙</button>
+                        <button class="btn btn-outline" onclick="openModal('detect')">Detect Transactions</button>
                         <button class="btn btn-primary" onclick="openModal('transaction')">＋ Add Transaction</button>
                     </div>
                 </div>
@@ -675,6 +712,7 @@
                                     <option value="income">Income</option>
                                 </select>
                                 <input type="text" class="form-input" style="width:160px;padding:6px 12px;font-size:12px" placeholder="Search..." id="searchTx" oninput="renderAllTransactions()">
+                                <button class="btn btn-primary btn-sm" onclick="openModal('detect')">Detect from Messages</button>
                             </div>
                         </div>
                         <div id="allTransactions"></div>
@@ -771,6 +809,37 @@
                         <div class="form-group">
                             <label class="form-label">Monthly Savings Target</label>
                             <input type="number" class="form-input" id="settingsSavingsTarget" placeholder="e.g., 2000" onchange="saveSetting('savingsTarget', this.value)">
+                        </div>
+                        <div id="smsForwardingSection" style="display:none">
+                            <hr style="border:none;border-top:1px solid var(--border);margin:20px 0">
+                            <h4 style="margin-bottom:8px;font-size:14px">Automatic SMS Import</h4>
+                            <p class="detect-help">Set your phone to forward M-Pesa and bank SMS to your private link once. New transactions then appear here automatically.</p>
+                            <label class="form-label" for="forwardUrl">Your forwarding link</label>
+                            <div class="forward-link-row">
+                                <input type="text" class="form-input" id="forwardUrl" readonly value="Loading...">
+                                <button class="btn btn-outline btn-sm" onclick="copyForwardUrl()">Copy</button>
+                            </div>
+                            <p class="detect-help" style="margin-top:8px">Keep this link private: anyone who has it can add transactions to your account. Generate a new one if it leaks.</p>
+                            <details class="forward-steps">
+                                <summary>iPhone setup (Shortcuts app)</summary>
+                                <ol>
+                                    <li>Open Shortcuts, go to Automation and create a new automation with the Message trigger.</li>
+                                    <li>Set Sender to MPESA (or your bank's sender name) and choose Run Immediately.</li>
+                                    <li>Add the action Get Contents of URL and paste your forwarding link.</li>
+                                    <li>Set Method to POST and Request Body to JSON. Add a text field named <strong>text</strong> and set its value to the message content (Shortcut Input, then Content).</li>
+                                    <li>Repeat for each bank that sends you alerts.</li>
+                                </ol>
+                            </details>
+                            <details class="forward-steps">
+                                <summary>Android setup (SMS to URL Forwarder)</summary>
+                                <ol>
+                                    <li>Install the free, open-source <a href="https://f-droid.org/packages/tech.bogomolov.incomingsmsgateway/" target="_blank" rel="noopener">SMS to URL Forwarder</a> from F-Droid. It is not on the Play Store, so Play Protect may show a warning.</li>
+                                    <li>Add a rule with Sender set to MPESA and the webhook URL set to your forwarding link. Keep the default JSON template.</li>
+                                    <li>Allow the SMS permission when asked.</li>
+                                    <li>Add a rule for each bank that sends you alerts. Avoid the * (all senders) rule so personal messages are not forwarded.</li>
+                                </ol>
+                            </details>
+                            <button class="btn btn-outline btn-sm" style="margin-top:14px" onclick="regenerateForwardUrl()">Generate New Link</button>
                         </div>
                         <hr style="border:none;border-top:1px solid var(--border);margin:20px 0">
                         <h4 style="margin-bottom:12px;font-size:14px">⚠️ Danger Zone</h4>
@@ -886,17 +955,84 @@
                     </select>
                 </div>
             </div>
-            <div class="form-group">
-                <label class="form-label">Category</label>
-                <select class="form-select" id="recCategory"></select>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">Category</label>
+                    <select class="form-select" id="recCategory"></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="recStartDate">Next Payment Date</label>
+                    <input type="date" class="form-input" id="recStartDate">
+                </div>
             </div>
+            <p class="detect-help">Recurring payments are added to your transactions automatically on each due date.</p>
             <button class="btn btn-primary" style="width:100%;justify-content:center" onclick="addRecurring()">Save Recurring</button>
         </div>
     </div>
 
+    <div class="modal-overlay" id="detectModal">
+        <div class="modal modal-wide">
+            <div class="modal-header">
+                <h3 class="modal-title">Detect Transactions</h3>
+                <button class="modal-close" onclick="closeModal('detectModal')" aria-label="Close">✕</button>
+            </div>
+            <p class="detect-help">Paste M-Pesa confirmations or bank alert messages. Amount, direction, payee, date and category are detected automatically. Review the results before importing.</p>
+            <div class="form-group">
+                <label class="form-label" for="detectInput">Messages</label>
+                <textarea class="form-input detect-textarea" id="detectInput" placeholder="SLC1AB2CD3 Confirmed. Ksh1,500.00 sent to JOHN DOE 0712345678 on 5/12/26 at 3:45 PM..."></textarea>
+            </div>
+            <div class="detect-actions">
+                <button class="btn btn-outline btn-sm" onclick="pasteDetectInput()">Paste from Clipboard</button>
+                <button class="btn btn-primary btn-sm" onclick="runDetection()">Detect</button>
+            </div>
+            <div class="detect-summary" id="detectSummary" role="status"></div>
+            <div id="detectResults"></div>
+            <div class="detect-footer" id="detectFooter" style="display:none">
+                <button class="btn btn-primary" style="width:100%;justify-content:center" id="detectImportBtn" onclick="importDetected()">Import Selected</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
+    <script src="supabase/functions/_shared/transaction-parser.js"></script>
     <script>
+        const { parseTransactionText, detectCategory, isDuplicateTransaction, toDateString } = FreedomFiParser;
+
+        // ==================== CLOUD CONFIG ====================
+        // Fill these in from your Supabase project (Project Settings > API) to enable accounts,
+        // sync across devices and automatic SMS import. Leave them empty to keep data on this device only.
+        const SUPABASE_URL = '';
+        const SUPABASE_ANON_KEY = '';
+
+        const cloudConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+        const cloud = cloudConfigured && window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+        let cloudUser = null;
+
         // ==================== AUTH ====================
         let authMode = 'login';
+
+        function configureAuthForm() {
+            if (!cloudConfigured) return;
+            const username = document.getElementById('auth-username');
+            username.type = 'email';
+            username.placeholder = 'you@example.com';
+            username.autocomplete = 'email';
+            username.closest('.form-group').querySelector('.login-label').textContent = 'Email';
+            document.getElementById('auth-footer').textContent = authFooterText();
+        }
+
+        function authFooterText() {
+            if (cloudConfigured) {
+                return authMode === 'signup'
+                    ? 'Your account syncs across your devices and can import M-Pesa and bank SMS automatically.'
+                    : 'Sign in to sync your finances across your devices.';
+            }
+            return authMode === 'signup'
+                ? 'A fresh account — you start with a completely clean slate.'
+                : 'Your data is stored locally on this device. Only you can see it.';
+        }
 
         function switchAuthTab(mode) {
             authMode = mode;
@@ -904,9 +1040,7 @@
             document.getElementById('tab-signup').classList.toggle('active', mode === 'signup');
             document.getElementById('auth-confirm-group').style.display = mode === 'signup' ? '' : 'none';
             document.getElementById('auth-action-btn').textContent = mode === 'login' ? 'Sign In' : 'Create Account';
-            document.getElementById('auth-footer').textContent = mode === 'signup'
-                ? 'A fresh account — you start with a completely clean slate.'
-                : 'Your data is stored locally on this device. Only you can see it.';
+            document.getElementById('auth-footer').textContent = authFooterText();
             hideAuthMessages();
         }
 
@@ -928,6 +1062,7 @@
         }
 
         function handleAuth() {
+            if (cloudConfigured) { handleCloudAuth(); return; }
             const username = document.getElementById('auth-username').value.trim().toLowerCase();
             const password = document.getElementById('auth-password').value;
 
@@ -952,15 +1087,80 @@
             }
         }
 
+        async function handleCloudAuth() {
+            const email = document.getElementById('auth-username').value.trim().toLowerCase();
+            const password = document.getElementById('auth-password').value;
+            const button = document.getElementById('auth-action-btn');
+
+            if (!cloud) { showAuthError('Could not reach the FreedomFi server. Check your connection and reload.'); return; }
+            if (!email || !password) { showAuthError('Please fill in all fields.'); return; }
+            if (!/^\S+@\S+\.\S+$/.test(email)) { showAuthError('Enter a valid email address.'); return; }
+            if (authMode === 'signup') {
+                if (password.length < 6) { showAuthError('Password must be at least 6 characters.'); return; }
+                if (password !== document.getElementById('auth-confirm').value) { showAuthError('Passwords do not match.'); return; }
+            }
+
+            button.disabled = true;
+            try {
+                if (authMode === 'signup') {
+                    const { data, error } = await cloud.auth.signUp({
+                        email,
+                        password,
+                        options: { emailRedirectTo: location.origin + location.pathname }
+                    });
+                    if (error) { showAuthError(error.message); return; }
+                    if (!data.session) {
+                        showAuthSuccess('Account created. Check your email to confirm it, then sign in.');
+                        switchAuthTab('login');
+                        document.getElementById('auth-success').style.display = 'block';
+                        return;
+                    }
+                    showAuthSuccess('Account created! Loading your dashboard...');
+                    await launchCloudApp(data.session.user);
+                } else {
+                    const { data, error } = await cloud.auth.signInWithPassword({ email, password });
+                    if (error) {
+                        showAuthError(/confirm/i.test(error.message) ? 'Please confirm your email address first.' : 'Incorrect email or password.');
+                        return;
+                    }
+                    showAuthSuccess('Welcome back! Loading...');
+                    await launchCloudApp(data.user);
+                }
+            } finally {
+                button.disabled = false;
+            }
+        }
+
         function launchApp(username) {
             document.getElementById('login-screen').style.display = 'none';
             document.getElementById('app-container').style.display = 'block';
             init();
         }
 
-        function logout() {
+        async function launchCloudApp(user) {
+            cloudUser = user;
+            document.getElementById('login-screen').style.display = 'none';
+            document.getElementById('app-container').style.display = 'block';
+            setSyncStatus('Syncing...');
+            try {
+                await pullFromCloud();
+            } catch (error) {
+                console.error('Initial sync failed', error);
+                setSyncStatus('Offline. Showing data saved on this device.', true);
+            }
+            init();
+            subscribeToTransactions();
+            loadForwardingLink();
+        }
+
+        async function logout() {
             if (!confirm('Log out of FreedomFi?')) return;
-            localStorage.removeItem('ff_active_user');
+            if (cloudUser) {
+                await flushQueue();
+                await cloud.auth.signOut();
+            } else {
+                localStorage.removeItem('ff_active_user');
+            }
             location.reload();
         }
 
@@ -974,6 +1174,7 @@
         // ==================== DATA LAYER ====================
         // All data is namespaced per user: ff_{username}_{key}
         function getPrefix() {
+            if (cloudUser) return 'ff_cloud_' + cloudUser.id + '_';
             return 'ff_' + (localStorage.getItem('ff_active_user') || 'default') + '_';
         }
 
@@ -1012,12 +1213,18 @@
             try { return JSON.parse(localStorage.getItem(getPrefix() + key)) || def; }
             catch { return def; }
         }
-        function setData(key, val) { localStorage.setItem(getPrefix() + key, JSON.stringify(val)); }
+        function setData(key, val) {
+            if (cloudUser && key === 'transactions') queueTransactionChanges(getData('transactions'), val);
+            writeLocal(key, val);
+            if (cloudUser && SYNCED_STATE_KEYS.includes(key)) scheduleStateSave();
+        }
+        function writeLocal(key, val) { localStorage.setItem(getPrefix() + key, JSON.stringify(val)); }
         function getSettings() { return { ...DEFAULT_SETTINGS, ...getData('settings', {}) }; }
 
         // ==================== STATE ====================
         let currentTxType = 'expense';
         let currentPage = 'dashboard';
+        let txCategoryTouched = false;
 
         // ==================== INIT ====================
         function init() {
@@ -1032,10 +1239,24 @@
                 document.querySelector('.theme-toggle').textContent = '☀️';
             }
             setDateText();
-            const activeUser = localStorage.getItem('ff_active_user') || 'Friend';
+            const activeUser = cloudUser ? cloudUser.email.split('@')[0] : (localStorage.getItem('ff_active_user') || 'Friend');
             setGreeting(s.name !== 'Friend' ? s.name : activeUser);
             populateCategorySelects();
+            document.getElementById('txName').addEventListener('input', () => { if (!txCategoryTouched) applySuggestedCategory(); });
+            document.getElementById('txCategory').addEventListener('change', () => { txCategoryTouched = true; });
+            processRecurring();
             renderAll();
+            document.addEventListener('visibilitychange', async () => {
+                if (document.visibilityState !== 'visible') return;
+                if (cloudUser) {
+                    try { await pullFromCloud(); } catch (error) { console.error('Sync failed', error); }
+                    processRecurring();
+                    renderAll();
+                } else if (processRecurring()) {
+                    renderAll();
+                }
+            });
+            window.addEventListener('online', () => { if (cloudUser) flushQueue(); });
 
             document.querySelectorAll('.nav-item[data-page]').forEach(item => {
                 item.addEventListener('click', () => navigateTo(item.dataset.page));
@@ -1181,14 +1402,16 @@
             sel.innerHTML = '<option value="all">All Categories</option>' + allCats.map(c => `<option value="${c}" ${c === current ? 'selected' : ''}>${c}</option>`).join('');
         }
 
+        const TX_SOURCE_LABELS = { detected: 'Detected', recurring: 'Recurring', sms: 'SMS' };
+
         function txHTML(t, s, showDelete = false) {
             const cat = [...CATEGORIES.expense, ...CATEGORIES.income].find(c => c.name === t.category) || { icon: '📦', color: '#64748b' };
             return `
                 <div class="transaction-item">
                     <div class="tx-icon" style="background:${cat.color}15">${cat.icon}</div>
                     <div class="tx-details">
-                        <div class="tx-name">${t.name}</div>
-                        <div class="tx-category">${t.category}</div>
+                        <div class="tx-name">${escapeHTML(t.name)}</div>
+                        <div class="tx-category">${escapeHTML(t.category)}${t.source ? `<span class="tx-source">${TX_SOURCE_LABELS[t.source] || 'Detected'}</span>` : ''}</div>
                     </div>
                     <div>
                         <div class="tx-amount ${t.type}">${t.type === 'expense' ? '-' : '+'}${s.currency}${formatNum(t.amount)}</div>
@@ -1307,8 +1530,8 @@
                     <div class="recurring-item">
                         <div class="tx-icon" style="background:${cat.color}15">${cat.icon}</div>
                         <div class="tx-details">
-                            <div class="tx-name">${r.name}</div>
-                            <div class="tx-category">${r.category} · ${s.currency}${formatNum(yearly)}/yr</div>
+                            <div class="tx-name">${escapeHTML(r.name)}</div>
+                            <div class="tx-category">${escapeHTML(r.category)} · ${s.currency}${formatNum(yearly)}/yr${r.nextDate ? ` · Next: ${formatDate(r.nextDate)}` : ''}</div>
                         </div>
                         <span class="recurring-freq">${r.frequency}</span>
                         <div class="tx-amount expense">${s.currency}${formatNum(r.amount)}</div>
@@ -1412,14 +1635,20 @@
         // ==================== ACTIONS ====================
         function openModal(type) {
             if (type === 'transaction') {
-                document.getElementById('txDate').value = new Date().toISOString().split('T')[0];
+                document.getElementById('txDate').value = todayString();
                 setTxType('expense');
+                txCategoryTouched = false;
                 document.getElementById('transactionModal').classList.add('active');
+            } else if (type === 'detect') {
+                resetDetection();
+                document.getElementById('detectModal').classList.add('active');
+                document.getElementById('detectInput').focus();
             } else if (type === 'budget') {
                 document.getElementById('budgetModal').classList.add('active');
             } else if (type === 'goal') {
                 document.getElementById('goalModal').classList.add('active');
             } else if (type === 'recurring') {
+                document.getElementById('recStartDate').value = todayString();
                 document.getElementById('recurringModal').classList.add('active');
             }
         }
@@ -1431,7 +1660,143 @@
             document.querySelectorAll('.type-btn').forEach(b => b.classList.remove('active'));
             document.querySelector(`.${type}-type`).classList.add('active');
             const sel = document.getElementById('txCategory');
-            sel.innerHTML = CATEGORIES[type].map(c => `<option value="${c.name}">${c.icon} ${c.name}</option>`).join('');
+            sel.innerHTML = categoryOptionsHTML(type);
+            txCategoryTouched = false;
+            applySuggestedCategory();
+        }
+
+        function categoryOptionsHTML(type, selected) {
+            return CATEGORIES[type].map(c => `<option value="${c.name}" ${c.name === selected ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('');
+        }
+
+        function applySuggestedCategory() {
+            const name = document.getElementById('txName').value.trim();
+            if (!name) return;
+            document.getElementById('txCategory').value = detectCategory(name, currentTxType);
+        }
+
+        // ==================== DETECTION UI ====================
+        let detectedItems = [];
+
+        function resetDetection() {
+            detectedItems = [];
+            document.getElementById('detectInput').value = '';
+            document.getElementById('detectSummary').textContent = '';
+            document.getElementById('detectResults').innerHTML = '';
+            document.getElementById('detectFooter').style.display = 'none';
+        }
+
+        async function pasteDetectInput() {
+            const summary = document.getElementById('detectSummary');
+            try {
+                const text = await navigator.clipboard.readText();
+                document.getElementById('detectInput').value = text;
+                runDetection();
+            } catch {
+                summary.textContent = 'Clipboard access is not available in this browser. Paste the messages into the box instead.';
+            }
+        }
+
+        function runDetection() {
+            const text = document.getElementById('detectInput').value;
+            const summary = document.getElementById('detectSummary');
+            if (!text.trim()) {
+                summary.textContent = 'Paste at least one message first.';
+                return;
+            }
+            const { items, skipped } = parseTransactionText(text);
+            const existing = getData('transactions');
+            const batchRefs = new Set();
+            detectedItems = items.map(item => {
+                const duplicate = isDuplicateTransaction(item, existing) || Boolean(item.ref && batchRefs.has(item.ref));
+                if (item.ref) batchRefs.add(item.ref);
+                return { ...item, duplicate };
+            });
+
+            const duplicates = detectedItems.filter(i => i.duplicate).length;
+            const parts = [`Found ${items.length} transaction${items.length === 1 ? '' : 's'}.`];
+            if (duplicates) parts.push(`${duplicates} already recorded and left unselected.`);
+            if (skipped) parts.push(`${skipped} message${skipped === 1 ? ' was' : 's were'} not recognised as a transaction.`);
+            summary.textContent = parts.join(' ');
+            renderDetectedItems();
+        }
+
+        function renderDetectedItems() {
+            const results = document.getElementById('detectResults');
+            const footer = document.getElementById('detectFooter');
+            if (!detectedItems.length) {
+                results.innerHTML = '';
+                footer.style.display = 'none';
+                return;
+            }
+            results.innerHTML = detectedItems.map((item, i) => {
+                const flags = [];
+                if (item.duplicate) flags.push('Possible duplicate');
+                if (!item.dateFound) flags.push('No date found, set to today');
+                return `
+                    <div class="detect-row ${item.duplicate ? 'is-duplicate' : ''}" data-index="${i}">
+                        <label class="detect-main">
+                            <input type="checkbox" class="detect-checkbox" data-field="selected" ${item.duplicate ? '' : 'checked'} onchange="updateDetectCount()" aria-label="Import this transaction">
+                            <input type="text" class="form-input" data-field="name" value="${escapeHTML(item.name)}" aria-label="Description">
+                        </label>
+                        <input type="number" class="form-input" data-field="amount" value="${item.amount}" step="0.01" min="0" aria-label="Amount">
+                        <input type="date" class="form-input" data-field="date" value="${item.date}" aria-label="Date">
+                        <select class="form-select" data-field="type" onchange="onDetectTypeChange(${i}, this.value)" aria-label="Type">
+                            <option value="expense" ${item.type === 'expense' ? 'selected' : ''}>Expense</option>
+                            <option value="income" ${item.type === 'income' ? 'selected' : ''}>Income</option>
+                        </select>
+                        <select class="form-select" data-field="category" aria-label="Category">${categoryOptionsHTML(item.type, item.category)}</select>
+                        <div class="detect-flags">${flags.map(f => `<span class="detect-flag">${f}</span>`).join('')}</div>
+                    </div>
+                `;
+            }).join('');
+            footer.style.display = '';
+            updateDetectCount();
+        }
+
+        function getDetectRow(index) {
+            return document.querySelector(`#detectResults .detect-row[data-index="${index}"]`);
+        }
+
+        function onDetectTypeChange(index, type) {
+            const row = getDetectRow(index);
+            const name = row.querySelector('[data-field="name"]').value;
+            row.querySelector('[data-field="category"]').innerHTML = categoryOptionsHTML(type, detectCategory(name, type));
+        }
+
+        function updateDetectCount() {
+            const count = document.querySelectorAll('#detectResults [data-field="selected"]:checked').length;
+            const btn = document.getElementById('detectImportBtn');
+            btn.textContent = count ? `Import ${count} Transaction${count === 1 ? '' : 's'}` : 'Select transactions to import';
+            btn.disabled = count === 0;
+        }
+
+        function importDetected() {
+            const txs = getData('transactions');
+            let imported = 0;
+            let invalid = 0;
+            detectedItems.forEach((item, i) => {
+                const row = getDetectRow(i);
+                if (!row.querySelector('[data-field="selected"]').checked) return;
+                const name = row.querySelector('[data-field="name"]').value.trim();
+                const amount = parseFloat(row.querySelector('[data-field="amount"]').value);
+                const date = row.querySelector('[data-field="date"]').value;
+                const type = row.querySelector('[data-field="type"]').value;
+                const category = row.querySelector('[data-field="category"]').value;
+                if (!name || !(amount > 0) || !date) { invalid++; return; }
+                const tx = { id: uid(), name, amount, type, category, date, source: 'detected' };
+                if (item.ref) tx.ref = item.ref;
+                txs.push(tx);
+                imported++;
+            });
+            if (invalid) {
+                document.getElementById('detectSummary').textContent = `${invalid} selected row${invalid === 1 ? ' is' : 's are'} missing a description, amount or date. Fix or unselect ${invalid === 1 ? 'it' : 'them'} to continue.`;
+                return;
+            }
+            setData('transactions', txs);
+            closeModal('detectModal');
+            resetDetection();
+            renderAll();
         }
 
         function populateCategorySelects() {
@@ -1497,14 +1862,61 @@
             const amount = parseFloat(document.getElementById('recAmount').value);
             const frequency = document.getElementById('recFrequency').value;
             const category = document.getElementById('recCategory').value;
-            if (!name || !amount) return alert('Please fill all fields.');
+            const nextDate = document.getElementById('recStartDate').value;
+            if (!name || !amount || !nextDate) return alert('Please fill all fields.');
             const items = getData('recurring');
-            items.push({ id: uid(), name, amount, frequency, category });
+            items.push({ id: uid(), name, amount, frequency, category, nextDate, anchorDay: Number(nextDate.slice(8, 10)) });
             setData('recurring', items);
             closeModal('recurringModal');
             document.getElementById('recName').value = '';
             document.getElementById('recAmount').value = '';
+            processRecurring();
             renderAll();
+        }
+
+        function advanceRecurringDate(dateStr, frequency, anchorDay) {
+            const [year, month, day] = dateStr.split('-').map(Number);
+            if (frequency === 'weekly') {
+                const d = new Date(year, month - 1, day + 7);
+                return toDateString(d.getFullYear(), d.getMonth() + 1, d.getDate());
+            }
+            const targetYear = frequency === 'yearly' ? year + 1 : (month === 12 ? year + 1 : year);
+            const targetMonth = frequency === 'yearly' ? month : (month === 12 ? 1 : month + 1);
+            const daysInMonth = new Date(targetYear, targetMonth, 0).getDate();
+            return toDateString(targetYear, targetMonth, Math.min(anchorDay || day, daysInMonth));
+        }
+
+        // Posts every recurring payment whose due date has passed. Returns true if anything was added.
+        function processRecurring() {
+            const items = getData('recurring');
+            if (!items.length) return false;
+            const today = todayString();
+            const txs = getData('transactions');
+            let changed = false;
+            let posted = false;
+            items.forEach(r => {
+                if (!r.nextDate) {
+                    // Items created before auto-posting existed start from their next cycle.
+                    r.anchorDay = new Date().getDate();
+                    r.nextDate = advanceRecurringDate(today, r.frequency, r.anchorDay);
+                    changed = true;
+                    return;
+                }
+                let guard = 0;
+                while (r.nextDate <= today && guard < 120) {
+                    const id = `rec_${r.id}_${r.nextDate}`;
+                    if (!txs.some(t => t.id === id)) {
+                        txs.push({ id, name: r.name, amount: r.amount, type: 'expense', category: r.category, date: r.nextDate, source: 'recurring', recurringId: r.id });
+                    }
+                    r.nextDate = advanceRecurringDate(r.nextDate, r.frequency, r.anchorDay);
+                    changed = true;
+                    posted = true;
+                    guard++;
+                }
+            });
+            if (changed) setData('recurring', items);
+            if (posted) setData('transactions', txs);
+            return posted;
         }
 
         function deleteTx(id) {
@@ -1537,11 +1949,21 @@
             renderAll();
         }
 
-        function resetAllData() {
+        async function resetAllData() {
             if (!confirm('This will delete ALL your data. Are you sure?')) return;
             if (!confirm('Really? This cannot be undone!')) return;
+            if (cloudUser) {
+                const [txResult, stateResult] = await Promise.all([
+                    cloud.from('transactions').delete().eq('user_id', cloudUser.id),
+                    cloud.from('user_state').delete().eq('user_id', cloudUser.id)
+                ]);
+                if (txResult.error || stateResult.error) {
+                    showToast('Could not delete your data from the server. Check your connection and try again.');
+                    return;
+                }
+            }
             const prefix = getPrefix();
-            ['transactions','budgets','goals','recurring','settings'].forEach(k => localStorage.removeItem(prefix + k));
+            ['transactions','budgets','goals','recurring','settings', SYNC_QUEUE_KEY, STATE_DIRTY_KEY].forEach(k => localStorage.removeItem(prefix + k));
             location.reload();
         }
 
@@ -1562,6 +1984,225 @@
             a.href = URL.createObjectURL(blob);
             a.download = filename;
             a.click();
+        }
+
+        // ==================== CLOUD SYNC ====================
+        // localStorage stays the working copy so the UI is instant and works offline.
+        // Transaction edits are queued and pushed; budgets, goals, recurring items and settings sync as one document.
+        const SYNCED_STATE_KEYS = ['budgets', 'goals', 'recurring', 'settings'];
+        const SYNC_QUEUE_KEY = 'sync_queue';
+        const STATE_DIRTY_KEY = 'state_dirty';
+        const PAGE_SIZE = 1000;
+        let flushPromise = null;
+        let flushTimer = null;
+        let stateSaveTimer = null;
+        let opSequence = 0;
+
+        function txToRow(t) {
+            return {
+                user_id: cloudUser.id,
+                id: t.id,
+                name: t.name,
+                amount: t.amount,
+                type: t.type,
+                category: t.category,
+                date: t.date,
+                source: t.source || null,
+                ref: t.ref || null,
+                recurring_id: t.recurringId || null
+            };
+        }
+
+        function rowToTx(row) {
+            const tx = { id: row.id, name: row.name, amount: Number(row.amount), type: row.type, category: row.category, date: row.date };
+            if (row.source) tx.source = row.source;
+            if (row.ref) tx.ref = row.ref;
+            if (row.recurring_id) tx.recurringId = row.recurring_id;
+            return tx;
+        }
+
+        function getQueue() { return getData(SYNC_QUEUE_KEY); }
+
+        function queueTransactionChanges(previous, next) {
+            const before = new Map(previous.map(t => [t.id, JSON.stringify(t)]));
+            const after = new Set(next.map(t => t.id));
+            const ops = [];
+            next.forEach(t => { if (before.get(t.id) !== JSON.stringify(t)) ops.push({ op: 'upsert', id: t.id, tx: t }); });
+            previous.forEach(t => { if (!after.has(t.id)) ops.push({ op: 'delete', id: t.id }); });
+            if (!ops.length) return;
+            const changedIds = new Set(ops.map(o => o.id));
+            const queue = getQueue().filter(o => !changedIds.has(o.id));
+            ops.forEach(o => queue.push({ ...o, seq: `${Date.now()}-${opSequence++}` }));
+            writeLocal(SYNC_QUEUE_KEY, queue);
+            clearTimeout(flushTimer);
+            flushTimer = setTimeout(flushQueue, 300);
+        }
+
+        function flushQueue() {
+            if (!cloudUser) return Promise.resolve();
+            if (!flushPromise) flushPromise = runFlush().finally(() => { flushPromise = null; });
+            return flushPromise;
+        }
+
+        async function runFlush() {
+            const pending = getQueue();
+            const stateDirty = getData(STATE_DIRTY_KEY, false);
+            if (!pending.length && !stateDirty) return;
+            setSyncStatus('Syncing...');
+            try {
+                const upserts = pending.filter(o => o.op === 'upsert');
+                const deletes = pending.filter(o => o.op === 'delete');
+                if (upserts.length) await pushUpserts(upserts.map(o => txToRow(o.tx)));
+                if (deletes.length) {
+                    const { error } = await cloud.from('transactions').delete().eq('user_id', cloudUser.id).in('id', deletes.map(o => o.id));
+                    if (error) throw error;
+                }
+                const done = new Set(pending.map(o => o.seq));
+                writeLocal(SYNC_QUEUE_KEY, getQueue().filter(o => !done.has(o.seq)));
+                if (stateDirty) await saveStateNow();
+                setSyncStatus('All changes synced');
+            } catch (error) {
+                console.error('Sync failed', error);
+                setSyncStatus('Offline. Changes are saved on this device and will sync later.', true);
+            }
+        }
+
+        async function pushUpserts(rows) {
+            const { error } = await cloud.from('transactions').upsert(rows, { onConflict: 'user_id,id' });
+            if (!error) return;
+            if (error.code !== '23505') throw error;
+            // A row clashes with a reference already stored (usually the same SMS imported twice); skip just that row.
+            for (const row of rows) {
+                const single = await cloud.from('transactions').upsert(row, { onConflict: 'user_id,id' });
+                if (single.error && single.error.code !== '23505') throw single.error;
+            }
+        }
+
+        async function pullFromCloud() {
+            await flushQueue();
+            const rows = [];
+            for (let from = 0; ; from += PAGE_SIZE) {
+                const { data, error } = await cloud.from('transactions')
+                    .select('id, name, amount, type, category, date, source, ref, recurring_id')
+                    .eq('user_id', cloudUser.id)
+                    .order('date', { ascending: false })
+                    .order('id')
+                    .range(from, from + PAGE_SIZE - 1);
+                if (error) throw error;
+                rows.push(...data);
+                if (data.length < PAGE_SIZE) break;
+            }
+
+            // Changes that have not reached the server yet win over the server copy.
+            const pending = new Map(getQueue().map(o => [o.id, o]));
+            const merged = rows.filter(r => !pending.has(r.id)).map(rowToTx);
+            pending.forEach(o => { if (o.op === 'upsert') merged.push(o.tx); });
+            writeLocal('transactions', merged);
+
+            const { data: state, error: stateError } = await cloud.from('user_state').select('data').eq('user_id', cloudUser.id).maybeSingle();
+            if (stateError) throw stateError;
+            if (state && !getData(STATE_DIRTY_KEY, false)) {
+                SYNCED_STATE_KEYS.forEach(k => { if (state.data[k] !== undefined) writeLocal(k, state.data[k]); });
+            } else {
+                await saveStateNow();
+            }
+            setSyncStatus(getQueue().length ? 'Offline. Changes are saved on this device and will sync later.' : 'All changes synced', getQueue().length > 0);
+        }
+
+        function scheduleStateSave() {
+            writeLocal(STATE_DIRTY_KEY, true);
+            clearTimeout(stateSaveTimer);
+            stateSaveTimer = setTimeout(() => flushQueue(), 800);
+        }
+
+        async function saveStateNow() {
+            const data = {};
+            SYNCED_STATE_KEYS.forEach(k => { data[k] = k === 'settings' ? getData('settings', {}) : getData(k); });
+            const { error } = await cloud.from('user_state').upsert({ user_id: cloudUser.id, data }, { onConflict: 'user_id' });
+            if (error) throw error;
+            writeLocal(STATE_DIRTY_KEY, false);
+        }
+
+        function subscribeToTransactions() {
+            const filter = `user_id=eq.${cloudUser.id}`;
+            cloud.channel(`transactions-${cloudUser.id}`)
+                .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'transactions', filter }, payload => applyRemoteRow(payload.new))
+                .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'transactions', filter }, payload => applyRemoteRow(payload.new))
+                .subscribe();
+        }
+
+        function applyRemoteRow(row) {
+            if (!row || row.user_id !== cloudUser.id) return;
+            if (getQueue().some(o => o.id === row.id)) return;
+            const tx = rowToTx(row);
+            const txs = getData('transactions');
+            const index = txs.findIndex(t => t.id === tx.id);
+            if (index >= 0) txs[index] = tx;
+            else txs.push(tx);
+            writeLocal('transactions', txs);
+            renderAll();
+            if (index < 0 && tx.source === 'sms') {
+                const s = getSettings();
+                showToast(`New ${tx.type}: ${tx.name}, ${s.currency}${formatNum(tx.amount)}`);
+            }
+        }
+
+        let forwardToken = null;
+
+        function forwardUrl(token) {
+            return `${SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/ingest-sms?token=${token}`;
+        }
+
+        async function loadForwardingLink() {
+            document.getElementById('smsForwardingSection').style.display = '';
+            const field = document.getElementById('forwardUrl');
+            const { data, error } = await cloud.from('profiles').select('forward_token, timezone').eq('id', cloudUser.id).maybeSingle();
+            if (error || !data) {
+                field.value = 'Could not load your link. Reload to try again.';
+                return;
+            }
+            forwardToken = data.forward_token;
+            field.value = forwardUrl(forwardToken);
+            const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            if (timezone && timezone !== data.timezone) {
+                await cloud.from('profiles').update({ timezone }).eq('id', cloudUser.id);
+            }
+        }
+
+        async function copyForwardUrl() {
+            const field = document.getElementById('forwardUrl');
+            if (!forwardToken) return;
+            try {
+                await navigator.clipboard.writeText(field.value);
+                showToast('Forwarding link copied');
+            } catch {
+                field.select();
+                showToast('Select the link and copy it manually');
+            }
+        }
+
+        async function regenerateForwardUrl() {
+            if (!confirm('Generate a new link? Your phone will stop forwarding until you paste the new link into its setup.')) return;
+            const { data, error } = await cloud.rpc('regenerate_forward_token');
+            if (error) { showToast('Could not generate a new link. Try again.'); return; }
+            forwardToken = data;
+            document.getElementById('forwardUrl').value = forwardUrl(forwardToken);
+            showToast('New forwarding link created');
+        }
+
+        function setSyncStatus(message, offline = false) {
+            const el = document.getElementById('syncStatus');
+            el.textContent = message;
+            el.classList.toggle('is-offline', offline);
+        }
+
+        let toastTimer = null;
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.add('visible');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => toast.classList.remove('visible'), 4000);
         }
 
         // ==================== NAVIGATION ====================
@@ -1588,6 +2229,10 @@
         }
 
         // ==================== HELPERS ====================
+        function todayString() { return FreedomFiParser.localToday(); }
+        function escapeHTML(value) {
+            return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
         function formatNum(n) { return Number(n).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
         function formatDate(dateStr) { const d = new Date(dateStr); return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
         function getThisMonthExpenses() {
@@ -1627,13 +2272,19 @@
         function uid() { return Date.now().toString(36) + Math.random().toString(36).substr(2, 5); }
 
         // ==================== BOOT ====================
-        // Check if already logged in from a previous session
-        const existingUser = localStorage.getItem('ff_active_user');
-        if (existingUser) {
-            document.getElementById('login-screen').style.display = 'none';
-            document.getElementById('app-container').style.display = 'block';
-            init();
+        async function boot() {
+            configureAuthForm();
+            if (cloudConfigured) {
+                if (!cloud) { showAuthError('Could not reach the FreedomFi server. Check your connection and reload.'); return; }
+                const { data } = await cloud.auth.getSession();
+                if (data.session) await launchCloudApp(data.session.user);
+                return;
+            }
+            // Check if already logged in from a previous session
+            const existingUser = localStorage.getItem('ff_active_user');
+            if (existingUser) launchApp(existingUser);
         }
+        boot();
     </script>
 </body>
 </html>
